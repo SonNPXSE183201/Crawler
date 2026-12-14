@@ -60,10 +60,13 @@ def _clean_watermark(text):
         return text
 
 
-def save_chapter(out_dir, n, raw_title, paragraphs):
-    title = X.clean_chapter_title(raw_title)
+def save_chapter(out_dir, n, raw_title, paragraphs, novel_title=""):
+    title, body_paras = X.strip_duplicate_headings(paragraphs, raw_title)
+    if title and novel_title and re.sub(r"\s+", " ", title).strip().lower() == re.sub(r"\s+", " ", novel_title).strip().lower():
+        title = ""
+    body_paras = X.deduplicate_repeated_blocks(body_paras)
     header = f"Chương {n}: {title}" if title else f"Chương {n}"
-    content = _clean_watermark(_uncensor(header + "\n\n" + "\n\n".join(paragraphs) + "\n"))
+    content = _clean_watermark(_uncensor(header + "\n\n" + "\n\n".join(body_paras) + "\n"))
     tmp = chapter_path(out_dir, n) + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(content)
@@ -236,7 +239,11 @@ def _crawl_list(site, info, out_dir, start, end, workers, overwrite, log, change
         c = chs[n - 1]
         r = _fetch_with_block_retry(site, c["url"], info["url"], log)
         if r["ok"]:
-            save_chapter(out_dir, n, r["title"] or c["title"], r["paragraphs"])
+            novel_t = info.get("title", "")
+            raw_t = r["title"] or c["title"]
+            if novel_t and re.sub(r"\s+", " ", raw_t).strip().lower() == re.sub(r"\s+", " ", novel_t).strip().lower() and c["title"]:
+                raw_t = c["title"]
+            save_chapter(out_dir, n, raw_t, r["paragraphs"], novel_title=novel_t)
         return n, c["url"], r
 
     retry = []
@@ -290,7 +297,7 @@ def _crawl_next(site, info, state, out_dir, start, end, overwrite, log):
                 continue
             r = _fetch_with_block_retry(site, cur, referer, log)
             if r["ok"]:
-                save_chapter(out_dir, n, r["title"], r["paragraphs"])
+                save_chapter(out_dir, n, r["title"], r["paragraphs"], novel_title=info.get("title", ""))
                 ok += 1
             else:
                 failed.append((n, cur, r["error"]))

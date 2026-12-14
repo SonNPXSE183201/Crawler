@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 QUOTA_PATTERNS = re.compile(
-    r"429|resource_exhausted|exhausted your capacity|quota will reset|rate[_ ]?limit|too many requests|credit balance|overloaded|usage limit",
+    r"429|resource_exhausted|exhausted your capacity|quota will reset|rate[_ ]?limit|too many requests|credit balance|overloaded|usage limit|usage_limit_reached|insufficient_quota|hit your usage limit",
     re.I,
 )
 
@@ -71,8 +71,8 @@ def build_qa_sheets(art_dir: Path, prod_dir: Path, total_parts: int):
 
 def copy_fallback_from_output(combined: str, dst: Path) -> bool:
     patterns = [
-        r"([A-Za-z]:\\\\[^\s'\"<>]+(?:generated_images|brain)[^\s'\"<>]+\.(?:png|jpg|jpeg))",
-        r"([A-Za-z]:[\\/][^\s'\"<>]+(?:generated_images|brain)[^\s'\"<>]+\.(?:png|jpg|jpeg))",
+        r"([A-Za-z]:\\\\[^\s'\"<>`]+(?:generated_images|brain)[^\s'\"<>`]+\.(?:png|jpg|jpeg))",
+        r"([A-Za-z]:[\\/][^\s'\"<>`]+(?:generated_images|brain)[^\s'\"<>`]+\.(?:png|jpg|jpeg))",
     ]
     for pat in patterns:
         matches = re.findall(pat, combined, re.I)
@@ -122,7 +122,7 @@ def run_agy_image(work_dir: Path, dst: Path, part_obj: dict, ref_image: Path | N
         "--disable-slash-commands",
         "--add-dir", str(work_dir),
     ]
-    if not re.search(r"-(low|medium|high|xhigh|max)$", agy_model):
+    if not re.search(r"(-(low|medium|high|xhigh|max)|\((low|medium|high|xhigh|max)\))$", agy_model, re.I):
         cmd.extend(["--effort", effort])
     cmd.extend(["-p", prompt])
     res = subprocess.run(
@@ -149,6 +149,10 @@ def run_agy_image(work_dir: Path, dst: Path, part_obj: dict, ref_image: Path | N
 
 def run_codex_image(work_dir: Path, dst: Path, msg_file: Path, part_obj: dict, ref_image: Path | None, style_only: bool) -> tuple[bool, str, bool]:
     n = part_obj["part"]
+    msg_file.parent.mkdir(parents=True, exist_ok=True)
+    if msg_file.exists():
+        msg_file.unlink()
+
     ref_clause = ""
     if ref_image and ref_image.exists():
         ref_rel = ref_image.relative_to(work_dir).as_posix() if ref_image.is_relative_to(work_dir) else str(ref_image)
@@ -157,20 +161,20 @@ def run_codex_image(work_dir: Path, dst: Path, msg_file: Path, part_obj: dict, r
         else:
             ref_clause = f"Use the attached image `{ref_rel}` ONLY as face and 2.5D semi-realistic donghua rendering style consistency reference for the recurring protagonist (adapt age/clothes/setting strictly to the prompt below).\n"
 
-    prompt = f"""Use your built-in `image_gen` tool ONCE to generate a 16:9 widescreen cinematic scene illustration for Part {n:02d}.
-{ref_clause}Prompt for `image_gen`:
+    prompt = f"""Call your `image_gen__imagegen` tool ONCE to generate a 16:9 widescreen cinematic scene illustration for Part {n:02d}.
+{ref_clause}Prompt for `image_gen__imagegen`:
 {part_obj['image_prompt']}
 
 CRITICAL:
 1. Ensure there is ZERO text, letters, Chinese characters, numbers, signage, or watermarks anywhere in the image.
 2. Keep the left 35-40% of the frame naturally darker and uncluttered, and the main subject(s) in the right 60-65%.
-3. Copy the generated PNG directly to `{dst}` and reply with the generated source path and `{dst}`."""
+3. Do NOT run any shell commands or file copy tools. Reply ONLY with the exact full generated image file path (or the exact tool error if generation fails)."""
 
     cmd = [
         "codex", "exec",
         "--skip-git-repo-check",
         "--ephemeral",
-        "-s", "workspace-write",
+        "-s", "read-only",
         "-C", str(work_dir),
         "-c", 'model_reasoning_effort="low"',
     ]
@@ -185,19 +189,19 @@ CRITICAL:
         encoding="utf-8",
         errors="replace",
         capture_output=True,
-        timeout=240,
+        timeout=180,
     )
-    combined = (res.stdout or "") + "\n" + (res.stderr or "")
-    if msg_file.exists():
-        combined += "\n" + msg_file.read_text(encoding="utf-8", errors="replace")
-    if QUOTA_PATTERNS.search(combined):
-        return False, combined[-400:].strip(), True
+    msg_text = msg_file.read_text(encoding="utf-8", errors="replace") if msg_file.exists() else ""
+    reply_only = (msg_text + "\n" + (res.stdout or "")).strip()
+    combined = reply_only + "\n" + (res.stderr or "")
     if not dst.exists() or dst.stat().st_size < 50000:
-        copy_fallback_from_output(combined, dst)
+        copy_fallback_from_output(reply_only or combined, dst)
     try:
         w, h = validate_png(dst)
         return True, f"{w}x{h}", False
     except Exception as exc:
+        if QUOTA_PATTERNS.search(combined):
+            return False, combined[-400:].strip(), True
         return False, f"Exit={res.returncode}; {exc}; tail={combined[-300:].strip()}", False
 
 
@@ -255,7 +259,7 @@ def main():
     parser.add_argument("--style-only", action="store_true", help="Chỉ tham chiếu phong cách vẽ")
     parser.add_argument("--qa-only", action="store_true", help="Chỉ kiểm tra ảnh hiện có và xuất bảng QA")
     parser.add_argument("--providers", default="agy,codex", help="Thứ tự CLI sinh ảnh (mặc định: agy,codex)")
-    parser.add_argument("--agy-model", default="gemini-3.8-flash-low", help="Model cho agy (mặc định: gemini-3.8-flash-low)")
+    parser.add_argument("--agy-model", default="Gemini 4 Carbon (Low)", help="Model cho agy (mặc định: Gemini 4 Carbon (Low))")
     parser.add_argument("--effort", default="low", help="Mức effort cho agy (mặc định: low)")
     args = parser.parse_args()
 
@@ -284,7 +288,7 @@ def main():
     else:
         targets = [n for n in range(1, total_parts + 1) if args.force or not (art_dir / f"p{n:02d}.png").exists()]
 
-    print(f"Queued {len(targets)} parts | providers={providers} | agy={args.agy_model} ({args.effort}) | ref={ref_image.name if ref_image else 'none'}")
+    print(f"Queued {len(targets)} parts | providers={providers} | agy={args.agy_model} ({args.effort}) | ref={ref_image.name if ref_image else 'none'}", flush=True)
     if targets:
         log_map = load_log(log_path)
         ok_list, fail_list = [], []
@@ -304,7 +308,7 @@ def main():
                 else:
                     fail_list.append((n, info))
                     print(f"[FAIL] p{n:02d}: {info}", flush=True)
-        print(f"Finished batch: {len(ok_list)} OK, {len(fail_list)} FAILED.")
+        print(f"Finished batch: {len(ok_list)} OK, {len(fail_list)} FAILED.", flush=True)
         if fail_list:
             raise RuntimeError(f"Failed parts: {[x[0] for x in fail_list]}")
 

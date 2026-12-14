@@ -47,9 +47,16 @@ JUNK_ATTR_RE = re.compile(
 JUNK_LINE_RE = re.compile(
     r"(truyenfull\.|truyen\w*\.(vn|com|net|io|org|live|space|info)|copy\s*tại|chúc bạn đọc truyện|"
     r"bạn đang đọc truyện|đọc truyện online|nguồn\s*:|source\s*:|tải app|cài đặt app|"
+    r"bạn mời nhắc nhở.*nghỉ ngơi|thời gian dài đọc.*nghỉ ngơi|"
     r"^chương\s*(trước|sau|tiếp)$|^(trước|sau|tiếp|next|prev|previous)$|"
     r"báo lỗi chương|bình luận|ủng hộ tác giả|donate|^\s*-{3,}\s*$|^\*{3,}$|"
     r"请收藏|天才一秒记住|最新章节|手机阅读|本章未完|点击下一页)", re.I)
+
+CHAPTER_DUP_HEADING_RE = re.compile(
+    r"^\s*(?:(?:#\s*)?\d+\s+)?(?:chương|chuong|chapter|chap|ch\.?|hồi|tiết|đệ|第)\s*"
+    r"[\d一二三四五六七八九十百千零〇]+(?:\s*[:\-–.]|\s|$)",
+    re.I,
+)
 
 INLINE_WATERMARK_RE = re.compile(
     "|".join(
@@ -62,7 +69,9 @@ INLINE_WATERMARK_RE = re.compile(
             r"(?:Truy[ệe]n|Text)\s+được\s+(?:copy|lấy|sao chép)\s+tại\s*:?\s*(?:https?://)?(?:www\.)?(?:Truy[ệe]n\s*FULL|TruyenFull(?:\.vn)?|TruyệnFULL(?:\.vn)?)(?:\s*chấm\s*c\.o\.m)?",
             r"Nguồn(?:\s+(?:tại|truyện))?\s*:?\s*(?:https?://)?(?:www\.)?(?:Truy[ệe]n\s*FULL|TruyenFull(?:\.vn)?|TruyệnFULL(?:\.vn)?)",
             r"xem\s+tại\s*:?\s*(?:https?://)?(?:www\.)?(?:Truy[ệe]n\s*FULL|TruyenFull(?:\.vn)?|TruyệnFULL(?:\.vn)?)",
-            r"nguồn\s+(?:truyện\s+)?t[\s.]*u[\s.]*n[\s.]*g[\s.]*h[\s.]*o[\s.]*a[\s.]*n[\s.]*h(?:\s*\(\.\)|\s*\.)?\s*c[\s.]*o[\s.]*m",
+            r"(?:(?:nguồn(?:\s+truyện)?|xem\s+tại|copy\s+tại|lấy\s+(?:tại|từ))\s+)?t[\s.]*u[\s.]*n[\s.]*g[\s.]*h[\s.]*o[\s.]*a[\s.]*n[\s.]*h(?:\s*\(\.\)|\s*\.)?\s*c[\s.]*o[\s.]*m",
+            r"(?:Chương\s+)?trình\s+ủng\s+hộ\s+Thương\s+hiệu\s+Việt\s+của\s+Tàng\s+Thư\s+Viện",
+            r"truyện\s+được\s+lấy\s+từ\s+internetsite\s+tung\s+hoanh",
             r"(?:https?://)?(?:www\.)?(?:Truy[ệe]n\s*FULL|TruyenFull\.vn|TruyệnFULL\.vn)(?:\s*chấm\s*c\.o\.m)?",
         ]
     ),
@@ -79,7 +88,10 @@ NEXT_ATTR_RE = re.compile(r"(next[-_]?chap|next[-_]?chapter|btn[-_]?next|chap[-_
                           r"^next$|[-_]next$)", re.I)
 
 CHAPTER_HREF_RE = re.compile(r"(chuong|chapter|chap|/c\d+|_\d+\.html|/\d+\.html|/\d+/?$)", re.I)
-CHAPTER_TEXT_RE = re.compile(r"^\s*(chương|chuong|chapter|chap|hồi|quyển|tiết|đệ|第)\s*[\d一二三四五六七八九十百千零〇]", re.I)
+CHAPTER_TEXT_RE = re.compile(
+    r"^\s*(?:(?:#\s*)?\d+\s+)?(chương|chuong|chapter|chap|hồi|quyển|tiết|đệ|第)\s*[\d一二三四五六七八九十百千零〇]",
+    re.I,
+)
 NUM_RE = re.compile(r"(?:chương|chuong|chapter|chap|hồi|第)[\s\-_.:]*(\d+)", re.I)
 PAGE_HREF_RE = re.compile(r"(trang[-_]?\d+|[?&](page|p|trang)=\d+|/page/\d+|/p\d+/?$|_\d+/?$|#list-chapter)", re.I)
 
@@ -133,7 +145,7 @@ def element_to_paragraphs(el):
             continue
         paras.append(line)
         prev = line
-    return paras
+    return deduplicate_repeated_blocks(paras)
 
 
 def _text_score(el):
@@ -175,15 +187,25 @@ def find_content(soup, selector=None):
 
 
 def find_title(soup, selector=None):
+    sel_fallback = None
     if selector:
-        el = soup.select_one(selector)
-        if el and el.get_text(strip=True):
-            return el.get_text(" ", strip=True)
+        try:
+            for el in soup.select(selector):
+                t = el.get_text(" ", strip=True)
+                if 0 < len(t) < 200:
+                    if CHAPTER_TEXT_RE.match(t):
+                        return t
+                    if sel_fallback is None:
+                        sel_fallback = t
+        except Exception:
+            pass
     # Ưu tiên tiêu đề có dạng "Chương N ..."
-    for el in soup.select(".chapter-title, .chapter-name, h1, h2, h3, h4"):
+    for el in soup.select(".chapter-title, .chapter-name, h1, h2, h3, h4, h5"):
         t = el.get_text(" ", strip=True)
         if 0 < len(t) < 200 and CHAPTER_TEXT_RE.match(t):
             return t
+    if sel_fallback:
+        return sel_fallback
     sels = TITLE_SELECTORS
     for sel in sels:
         try:
@@ -350,13 +372,112 @@ def normalize_order(items):
     return items
 
 
+def _titlecase_ratio(title):
+    """Tỷ lệ từ viết hoa chữ cái đầu sau từ thứ nhất (dùng phát hiện tiêu đề Convert Hoa Từng Chữ)."""
+    words = [re.sub(r"^[^\w]+|[^\w]+$", "", w) for w in (title or "").split()]
+    words = [w for w in words if len(w) >= 2 and any(ch.isalpha() for ch in w)]
+    if len(words) <= 1:
+        return 0.0
+    rest = words[1:]
+    return sum(1 for w in rest if w[0].isupper()) / len(rest)
+
+
+def pick_better_title(title1, title2):
+    """Chọn tên chương tự nhiên hơn giữa 2 phiên bản (ưu tiên bản không viết hoa từng chữ)."""
+    t1 = clean_chapter_title(title1)
+    t2 = clean_chapter_title(title2)
+    if not t1:
+        return t2
+    if not t2:
+        return t1
+    r1 = _titlecase_ratio(t1)
+    r2 = _titlecase_ratio(t2)
+    if r1 > r2:
+        return t2
+    if r2 > r1:
+        return t1
+    return t2 if len(t2) >= 2 else t1
+
+
+def strip_duplicate_headings(paragraphs, raw_title=""):
+    """Loại bỏ tối đa 3 dòng đầu bị lặp tiêu đề 'Chương xxxx: ...' và chọn tên chương mượt nhất."""
+    best_title = clean_chapter_title(raw_title)
+    idx = 0
+    limit = min(3, len(paragraphs))
+    while idx < limit:
+        p = paragraphs[idx].strip()
+        if not p:
+            idx += 1
+            continue
+        is_heading = len(p) < 140 and (
+            CHAPTER_DUP_HEADING_RE.match(p)
+            or (best_title and p.strip(" :.-").lower() == best_title.lower())
+        )
+        if not is_heading:
+            break
+        cand = clean_chapter_title(p)
+        best_title = pick_better_title(best_title, cand)
+        idx += 1
+    return best_title, [p for p in paragraphs[idx:] if p.strip()]
+
+
+def _norm_para(text):
+    return re.sub(r"[\s.,!?;:\"'()\[\]…\-–]+", "", (text or "").lower())
+
+
+def _is_dirty_ending(para):
+    s = (para or "").strip()
+    return s.endswith(")!!") or s.endswith(")! !") or s.endswith(")! ") or bool(re.search(r"[)\]][!\s]+$", s))
+
+
+def deduplicate_repeated_blocks(paragraphs):
+    """Khử đoạn lặp liền kề và phát hiện lỗi nhân đôi toàn bộ/nửa chương trong văn bản."""
+    compact = []
+    prev_norm = None
+    for p in paragraphs:
+        s = (p or "").strip()
+        if not s:
+            continue
+        norm = re.sub(r"\s+", " ", s).lower()
+        if norm == prev_norm:
+            continue
+        compact.append(s)
+        prev_norm = norm
+
+    n = len(compact)
+    if n >= 20:
+        norms = [_norm_para(p) for p in compact]
+        for k in range(10, n - 9):
+            has_mid_heading = len(compact[k]) < 140 and bool(CHAPTER_DUP_HEADING_RE.match(compact[k]))
+            first = norms[:k]
+            second_idx = k + 1 if has_mid_heading else k
+            second = norms[second_idx:]
+            if not first or not second:
+                continue
+            if abs(len(first) - len(second)) > max(3, int(0.1 * len(first))):
+                continue
+            m = min(len(first), len(second))
+            matches = sum(1 for a, b in zip(first[:m], second[:m]) if a == b and a)
+            if matches / max(1, m) >= 0.80:
+                first_raw = compact[:k]
+                second_raw = compact[second_idx:]
+                if _is_dirty_ending(first_raw[-1]) and not _is_dirty_ending(second_raw[-1]):
+                    return second_raw
+                if (not first_raw[-1].endswith((".", "!", "?", '"', "”", "…"))) and second_raw[-1].endswith((".", "!", "?", '"', "”", "…")):
+                    return second_raw
+                return first_raw
+    return compact
+
+
 def clean_chapter_title(raw, num=None):
     """'Chương 12: Tên chương' -> 'Tên chương'"""
     t = (raw or "").strip()
-    for _ in range(3):  # web hay lặp tiền tố: "Chương 1: Chương 1: Tên"
+    for _ in range(3):  # web hay lặp tiền tố: "Chương 1: Chương 1: Tên" hoặc "951 Chương 948: Tên"
         before = t
         t = re.sub(r"^\s*(quyển|q)\s*\d+\s*[-:–.]?\s*", "", t, flags=re.I)
-        t = re.sub(r"^\s*(chương|chapter|chap|ch\.?|hồi)\s*[\d\-–\s]+\s*[:\-–.]?\s*", "", t, flags=re.I)
+        t = re.sub(r"^\s*#\s*\d+\s*[:\-–.]?\s*", "", t)
+        t = re.sub(r"^\s*\d+\s+(?=(?:chương|chuong|chapter|chap|ch\.?|hồi|tiết|đệ)\b)", "", t, flags=re.I)
+        t = re.sub(r"^\s*(chương|chuong|chapter|chap|ch\.?|hồi|tiết|đệ)\s*[\d\-–\s]+\s*[:\-–.]?\s*", "", t, flags=re.I)
         t = re.sub(r"^\s*第[\d一二三四五六七八九十百千零〇]+[章节回]\s*", "", t)
         t = t.strip(" -:–")
         if t == before:

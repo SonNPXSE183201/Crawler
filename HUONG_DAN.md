@@ -15,7 +15,7 @@ Hướng dẫn từng bước cho người không rành kỹ thuật. Tổng qua
 8. [Web khó: chặn bot, captcha, nhà mạng chặn](#8-web-khó-chặn-bot-captcha-nhà-mạng-chặn)
 9. [Thêm một trang web mới](#9-thêm-một-trang-web-mới)
 10. [Xử lý lỗi thường gặp](#10-xử-lý-lỗi-thường-gặp)
-11. [Lọc watermark trên truyện đã cào sẵn (`clean_watermark.py`)](#11-lọc-watermark-trên-truyện-đã-cào-sẵn-clean_watermarkpy)
+11. [Làm sạch lặp, Biên tập bản convert & Đếm ký tự (`scripts/`)](#11-làm-sạch-lặp-biên-tập-bản-convert--đếm-ký-tự-scripts)
 12. [Tự động tạo Kịch bản, Thumbnails & Video (`novel-video-production`)](#12-tự-động-tạo-kịch-bản-thumbnails--video-novel-video-production)
 
 ---
@@ -56,6 +56,8 @@ Nhấp đúp **`run_cao_truyen.bat`**. Tool sẽ hỏi lần lượt:
 | `Chương KẾT THÚC` | Enter = đến hết |
 | `Tốc độ` | `1` tự động theo web (khuyên dùng) · `2` an toàn (web hay chặn IP) · `3` nhanh |
 | `Gộp tất cả chương thành 1 file FULL?` | `y` nếu muốn thêm 1 file gộp để biên tập |
+| `Lọc lặp tiêu đề/đoạn & watermark sau khi cào?` | Mặc định `Y` — lọc tiêu đề lặp, lặp nửa chương & quảng cáo |
+| `Tự động phát hiện & dịch mượt các chương bản convert bằng CLI sau khi cào?` | `y` để tự dịch mượt các chương convert (mất thêm thời gian) |
 | `Tải lại & ghi đè chương đã có?` | Thường để `N` |
 | `Proxy` | Enter nếu không dùng |
 
@@ -107,9 +109,13 @@ Mặc định lưu ở `output/<Tên truyện>/`:
 Chuong_0001.txt
 Chuong_0002.txt
 ...
-_nguon.json      ← đừng xoá: tool dùng để chạy tiếp
-_loi.txt         ← chỉ có khi có chương lỗi
-<Tên>_C1-956_FULL.txt   ← khi dùng --merge
+_nguon.json            ← đừng xoá: tool dùng để chạy tiếp
+_loi.txt               ← chỉ có khi có chương lỗi
+_glossary.json         ← từ điển khóa tên nhân vật/địa danh (tạo bởi polish_convert.py)
+_convert_report.json   ← báo cáo chương convert (tạo bởi detect_convert.py)
+_polish_state.json     ← tiến độ biên tập để resume
+_raw_backup/           ← bản gốc lưu dự phòng trước khi biên tập lại
+<Tên>_C1-956_FULL.txt  ← khi dùng --merge hoặc --rebuild-full
 ```
 
 Nội dung mỗi file:
@@ -215,41 +221,54 @@ Mọi trường đều không bắt buộc; trường nào bỏ trống thì too
 
 ---
 
-## 11. Lọc watermark trên truyện đã cào sẵn (`clean_watermark.py`)
+## 11. Làm sạch lặp, Biên tập bản convert & Đếm ký tự (`scripts/`)
 
-Từ bản cập nhật mới, `novel_tool/extract.py` và `novel_tool/engine.py` đã tự động cắt bỏ các dòng/cụm watermark quảng cáo (`Truyện được copy tại Truyện FULL`, `Text được lấy tại Truyện FULL`, `Bạn đang xem truyện được sao chép tại: TruyenFull.vn chấm c.o.m`, `Nguồn tại http://Truyện FULL`, `nguồn t.u.n.g h.o.a.n.h (.) c.o.m`…) ngay lúc cào về.
-
-Nếu bạn có thư mục truyện đã tải từ trước, dùng lệnh sau để làm sạch hàng loạt:
+`novel_tool/extract.py` và `novel_tool/engine.py` hiện tự động cắt watermark, xóa tiêu đề `Chương xxxx:` lặp và khử đoạn lặp ngay lúc cào. Nếu bạn vừa cào bằng `--polish` (`python cao_truyen.py <link> --merge --polish`) hoặc đã có sẵn truyện trong `output/`, dùng bộ script trong `scripts/`:
 
 ```bash
-# Kiểm tra thử (chưa sửa file)
-python clean_watermark.py --path "output/<Tên Truyện>" --dry-run
+# 1. Lọc sạch watermark, xóa tiêu đề "Chương xxxx:" lặp, khử lặp nửa chương & gộp _FULL.txt
+python scripts/clean_chapters.py "output/<Tên Truyện>" --rebuild-full
 
-# Lọc sạch toàn bộ các file Chuong_*.txt trong thư mục
-python clean_watermark.py --path "output/<Tên Truyện>"
+# 2. Quét xem truyện có bao nhiêu chương còn ở dạng convert thô (QT)
+python scripts/detect_convert.py "output/<Tên Truyện>" --save-report
+
+# 3. Biên tập mượt toàn bộ chương convert qua Codex CLI (tiết kiệm token, khóa tên nhân vật, QA tự động)
+python -u scripts/polish_convert.py "output/<Tên Truyện>" --providers "codex,agy,claude" --codex-model "gpt-6-luna" --effort "low" --workers 4 --rebuild-full
+
+# 4. Đếm ký tự / từ / đoạn văn cho 1 chương hoặc toàn bộ các bộ truyện
+python scripts/count_chapter_chars.py "output/<Tên Truyện>/Chuong_0001.txt"
+python scripts/count_novel_chars.py --all
+
+# 5. Cào script YouTube -> tách sẵn từng file Chuong_0001.txt, Chuong_0002.txt... (tiện ghép 20/40 chương)
+#    và dùng AI lọc lời chào cũ + chèn lời chào kênh Tiệm Truyện Đô Thị ngẫu nhiên 1-2 lần / 20 chương
+python scripts/crawl_youtube.py "https://www.youtube.com/watch?v=...&list=..." --start 1 --end 5 --ai-edit --merge
+python -u scripts/edit_youtube_script.py "output/<Tên Truyện>_YT" --channel-name "Tiệm Truyện Đô Thị" --brand-window 20 --brand-min 1 --brand-max 2 --rebuild-full
+
+# 6. Dịch truyện raw tiếng Trung -> Việt CHỈ DÙNG Codex CLI (khóa tên nhân vật/địa danh, không bịa nội dung)
+python cao_truyen.py "https://www.69shuba.com/book/..." --translate-zh --zh-genre "đô thị, quan trường" --merge
+python -u scripts/translate_raw_zh.py "output/<Tên Truyện>" --genre "đô thị, quan trường" --workers 4 --rebuild-full
 ```
+
+*(Hoặc chạy thẳng `run_cao_truyen.bat` rồi dán link YouTube hay link web Trung `69shu` / `uukanshu` / `piaotia` vào `Link 1:`.)*
+
+*(Có thể dùng thêm `python clean_watermark.py --path "output/<Tên Truyện>" --dry-run` để kiểm tra watermark riêng.)*
 
 ---
 
 ## 12. Tự động tạo Kịch bản, Thumbnails & Video (`novel-video-production`)
 
-Workspace đã cài sẵn skill **[`.agents/skills/novel-video-production/SKILL.md`](.agents/skills/novel-video-production/SKILL.md)** để biến bất kỳ bộ truyện nào trong `output/` thành bộ sản phẩm hoàn chỉnh gồm kịch bản phân cảnh, ảnh scene sạch không chữ, bộ thumbnail tiếng Việt và video `.mp4`.
+Workspace đã cài sẵn skill **[`.agents/skills/novel-video-production/SKILL.md`](.agents/skills/novel-video-production/SKILL.md)** để biến bất kỳ bộ truyện nào trong `output/` thành bộ sản phẩm hoàn chỉnh từ văn bản sạch đến kịch bản phân cảnh, ảnh scene sạch không chữ, bộ thumbnail tiếng Việt và video `.mp4`.
 
 **Chuẩn bị môi trường (làm 1 lần):**
 - Cài thư viện ảnh: `pip install pillow numpy`
 - Cài `ffmpeg` (và `ffprobe`) vào PATH (trên Windows có thể cài qua `winget install Gyan.FFmpeg`).
-- Đã đăng nhập `agy` CLI (khuyên dùng; khi hết quota, skill tự fallback sang `claude` CLI cho phần viết kịch bản và `codex` CLI cho phần sinh ảnh với model/effort tiết kiệm token).
+- Đã đăng nhập các CLI: `codex` (dùng `gpt-6-luna --effort low` để biên tập convert và fallback sinh ảnh), `agy` (`Gemini 4 Carbon (Medium)` viết kịch bản / `Gemini 4 Carbon (Low)` sinh ảnh), và `claude` (`sonnet --effort low` dự phòng).
 
-**Cách prompt ngắn gọn hằng ngày:**
+**Prompt `/goal` trọn gói (1 prompt duy nhất — tự làm sạch, biên tập lại chương convert, viết kịch bản, vẽ scene, render thumbnails và xuất video):**
 ```text
-Dùng skill novel-video-production làm kịch bản, thumbnails và video cho bộ @output/<Tên Truyện>, chia 20 chương/phần.
+/goal Dùng skill novel-video-production làm trọn gói (biên tập làm sạch nội dung + kịch bản + thumbnails + video) cho bộ @output/<Tên Truyện>, chia 20 chương/phần. Chỉ kết thúc khi đã: (1) lọc sạch 0 watermark, 0 lặp tiêu đề/đoạn và biên tập mượt toàn bộ chương bản convert bằng Codex CLI (gpt-6-luna, effort low; giữ nguyên 100% nội dung, tên nhân vật, sự kiện) + gộp lại _FULL.txt, (2) sinh xong kịch bản JSON (ưu tiên agy, hết quota sang codex/claude), (3) sinh và kiểm tra QA đủ toàn bộ ảnh scene sạch không chữ (ưu tiên agy, hết quota sang codex), (4) render đủ bộ thumbnails chuẩn Chuong_XXXX-YYYY_TapZZZ.png, và (5) xuất xong video .mp4 1080p 30fps không âm thanh có nhãn tên truyện góc trên bên phải đã kiểm tra bằng ffprobe và ảnh khung hình.
 ```
 *(Thay `20` bằng bất kỳ số chương/phần nào bạn muốn: `15`, `20`, `30`, `40`, `50`…)*
-
-**Cách dùng `/goal` cho bộ truyện dài (chạy tự động xuyên suốt đến khi xong hẳn):**
-```text
-/goal Dùng skill novel-video-production làm trọn gói kịch bản, thumbnails và video cho bộ @output/<Tên Truyện>, chia 20 chương/phần. Chỉ kết thúc khi đã: (1) lọc sạch 0 watermark toàn bộ chương, (2) sinh xong kịch bản JSON (ưu tiên agy, hết quota sang claude), (3) sinh và kiểm tra QA đủ toàn bộ ảnh scene sạch không chữ (ưu tiên agy, hết quota sang codex), (4) render đủ bộ thumbnails chuẩn Chuong_XXXX-YYYY_TapZZZ.png, và (5) xuất xong video .mp4 1080p 30fps không âm thanh có nhãn tên truyện góc trên bên phải đã kiểm tra bằng ffprobe và ảnh khung hình.
-```
 
 **Đầu ra được tạo tại `video_<ten_truyen>/`:**
 - `production/kich_ban_scenes.md`, `parts_manifest.json`, `scene_order.csv`, `thumbnails.json`

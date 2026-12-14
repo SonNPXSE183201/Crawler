@@ -47,6 +47,12 @@ BUILTIN_RULES = {
         "title": "h2, h5",
         "workers": 3, "delay": 0.5,
     },
+    "tangthuvien.org": {
+        "name": "Tàng Thư Viện (.org)",
+        "novel_title": "h1",
+        "title": "h1.text-xl, h1",
+        "workers": 3, "delay": 0.5,
+    },
     "sstruyen": {
         "name": "SSTruyen",
         "content": ".content.container1, .truyen, #content",

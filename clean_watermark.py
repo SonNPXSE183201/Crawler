@@ -29,10 +29,15 @@ WATERMARK_PATTERNS = [
     rf"Nguồn(?:\s+(?:tại|truyện))?\s*:?\s*{_TF_DOMAIN}",
     # "xem tại TruyenFull.vn"
     rf"xem\s+tại\s*:?\s*{_TF_DOMAIN}",
-    # "nguồn truyện t u n g h o a n h. c o m" / "nguồn t.u.n.g h.o.a.n.h (.) c.o.m"
-    r"nguồn\s+(?:truyện\s+)?t[\s.]*u[\s.]*n[\s.]*g[\s.]*h[\s.]*o[\s.]*a[\s.]*n[\s.]*h(?:\s*\(\.\)|\s*\.)?\s*c[\s.]*o[\s.]*m",
+    # "nguồn truyện t u n g h o a n h. c o m" / "xem tại t.u.n.g.h.o.a.n.h.c.o.m"
+    r"(?:(?:nguồn(?:\s+truyện)?|xem\s+tại|copy\s+tại|lấy\s+(?:tại|từ))\s+)?t[\s.]*u[\s.]*n[\s.]*g[\s.]*h[\s.]*o[\s.]*a[\s.]*n[\s.]*h(?:\s*\(\.\)|\s*\.)?\s*c[\s.]*o[\s.]*m",
     # Mảnh sót ".vn chấm c.o.m" hoặc "chấm c.o.m" từ TruyenFull
     r"\.vn\s*chấm\s*c\.o\.m",
+    # Nhắc nhở đọc truyện quảng cáo chèn giữa chương
+    r"Bạn\s+mời\s+nhắc\s+nhở\s+thời\s+gian\s+dài\s+đọc\s+xin\s+chú\s+ý\s+con\s+mắt\s+nghỉ\s+ngơi(?:\s*00)?",
+    # Watermark Tàng Thư Viện / internetsite tung hoanh
+    r"(?:Chương\s+)?trình\s+ủng\s+hộ\s+Thương\s+hiệu\s+Việt\s+của\s+Tàng\s+Thư\s+Viện",
+    r"truyện\s+được\s+lấy\s+từ\s+internetsite\s+tung\s+hoanh",
     # Mẫu dự phòng còn sót
     rf"{_TF_DOMAIN}(?:\s*chấm\s*c\.o\.m)?",
 ]

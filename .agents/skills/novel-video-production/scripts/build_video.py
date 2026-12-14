@@ -208,7 +208,7 @@ def extract_qa(video_path: Path, prod_dir: Path, temp_dir: Path, total_dur: floa
         with Image.open(fp) as im:
             sheet.paste(ImageOps.fit(im.convert("RGB"), (640, 360)), (x, y))
             if i == 0:
-                crop = im.crop((int(im.width * 0.68), 0, im.width, int(im.height * 0.16)))
+                crop = im.crop((int(im.width * 0.50), 0, im.width, int(im.height * 0.16)))
                 crop.save(prod_dir / "qa_badge_crop.png")
         d.text((x + 10, y + 362), f"t = {t:.1f}s", font=font, fill="white")
     sheet.save(prod_dir / "qa_video_frames.jpg", quality=92)
