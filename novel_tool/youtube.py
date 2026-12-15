@@ -389,17 +389,12 @@ class YouTubeFetcher:
             return {"ok": False, "video_id": vid, "error": f"Video ID không hợp lệ: {url_or_id}"}
 
         watch_url = f"https://www.youtube.com/watch?v={vid}"
-        try:
-            watch_resp = self._get(watch_url, timeout=25)
-            m_key = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', watch_resp.text)
-            api_key = m_key.group(1) if m_key else self._ensure_api_key(watch_url)
-            html_pr = _extract_json_after(watch_resp.text, "ytInitialPlayerResponse =")
-        except Exception as e:
-            return {"ok": False, "video_id": vid, "url": watch_url, "error": f"Lỗi mở video: {e}"}
+        html_pr: dict = {}
 
-        # Thử Innertube ANDROID trước vì baseUrl phụ đề trả json3 ổn định hơn web
-        pr = {}
+        # Thử Innertube ANDROID trước (tái dùng API key đã cache để tránh gọi HTML watch lặp lại)
+        pr: dict = {}
         try:
+            api_key = self._api_key or self._ensure_api_key(watch_url)
             pr = self._innertube(
                 "player",
                 {
@@ -409,14 +404,27 @@ class YouTubeFetcher:
                 api_key,
                 timeout=25,
             )
-        except Exception:
+        except Exception as e:
+            if not self._api_key:
+                return {"ok": False, "video_id": vid, "url": watch_url, "error": f"Lỗi mở video: {e}"}
             pr = {}
 
         tracks = pr.get("captions", {}).get("playerCaptionsTracklistRenderer", {}).get("captionTracks", [])
-        if not tracks and html_pr:
-            tracks = html_pr.get("captions", {}).get("playerCaptionsTracklistRenderer", {}).get("captionTracks", [])
-            if not pr:
-                pr = html_pr
+        if not tracks:
+            try:
+                watch_resp = self._get(watch_url, timeout=25)
+                m_key = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', watch_resp.text)
+                if m_key:
+                    self._api_key = m_key.group(1)
+                html_pr = _extract_json_after(watch_resp.text, "ytInitialPlayerResponse =")
+            except Exception as e:
+                if not pr:
+                    return {"ok": False, "video_id": vid, "url": watch_url, "error": f"Lỗi mở video: {e}"}
+                html_pr = {}
+            if html_pr:
+                tracks = html_pr.get("captions", {}).get("playerCaptionsTracklistRenderer", {}).get("captionTracks", [])
+                if not pr:
+                    pr = html_pr
 
         vd = pr.get("videoDetails") or html_pr.get("videoDetails") or {}
         title = (vd.get("title") or "").strip() or vid
@@ -439,9 +447,18 @@ class YouTubeFetcher:
         qs["fmt"] = ["json3"]
         sub_url = urlunparse(p._replace(query=urlencode(qs, doseq=True)))
 
-        sr = self._get(sub_url, timeout=30)
-        if sr.status_code != 200 or not sr.text.strip():
-            return {"ok": False, "video_id": vid, "url": watch_url, "title": title, "author": author, "error": f"Lỗi tải phụ đề HTTP {sr.status_code}"}
+        sr = None
+        for attempt, wait_s in enumerate((5, 15, 30, 0)):
+            sr = self._get(sub_url, timeout=30)
+            if sr.status_code == 200 and sr.text.strip():
+                break
+            if attempt < 3 and (sr.status_code == 429 or 500 <= sr.status_code < 600 or not sr.text.strip()):
+                time.sleep(wait_s)
+            else:
+                break
+        if sr is None or sr.status_code != 200 or not sr.text.strip():
+            code = sr.status_code if sr is not None else "unknown"
+            return {"ok": False, "video_id": vid, "url": watch_url, "title": title, "author": author, "error": f"Lỗi tải phụ đề HTTP {code}"}
 
         data = sr.json()
         segments: list[tuple[int, str]] = []
